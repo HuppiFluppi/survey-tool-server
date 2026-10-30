@@ -2,7 +2,7 @@
 
 The Rust reference implementation of the [survey tool API](../api). It is a Cargo workspace
 containing the server binary and a reusable client library. Today it speaks **gRPC** and
-persists to the **local filesystem + SQLite**; REST and AWS backends are scaffolded but not
+persists locally (local filesystem + SQLite) or AWS (S3 + DynamoDB); REST server is scaffolded but not
 yet implemented (see [Caveats](#caveats)).
 
 ## Workspace layout
@@ -35,10 +35,11 @@ The default build enables the `grpc` and `local` features and starts a gRPC serv
 | Feature | Default | Status | Effect |
 | --- | --- | --- | --- |
 | `grpc` | ✅ | working | gRPC transport. |
-| `local` | ✅ | working | SQLite + filesystem persistence (pulls in `rusqlite`, bundled SQLite). |
 | `rest` | – | **stub** | Placeholder module only; does not compile as a server yet. |
-| `aws` | – | **stub** | Placeholder for S3 + DynamoDB persistence; not implemented. |
+| `local` | ✅ | working | SQLite + filesystem persistence (pulls in `rusqlite`, bundled SQLite). |
+| `aws` | – | working | S3 + DynamoDB persistence (uses AWS Rust SDK). |
 
+Use `--all-features` to build with all features available. Additional not default features still need to be explicitly configured.
 The client crate exposes `grpc` (default) and a placeholder `rest` feature.
 
 ### Container build (server)
@@ -59,20 +60,26 @@ Run `cargo run -p survey-tool-server -- --help` for the authoritative list. The 
 | Flag | Env | Default        | Description |
 | --- | --- |----------------| --- |
 | `--grpc-address` | `GRPC_ADDRESS` | `0.0.0.0:1504` | gRPC listen address. |
-| `--auth-setting` | `AUTH_SETTING` | `none`         | `none` or `simple`. |
-| `--auth-config` | `AUTH_CONFIG` | –              | Required when auth is `simple` (see below). |
+| `--rest-address` | `REST_ADDRESS` | `0.0.0.0:80` | gRPC listen address (available when build with rest feature). |
+| `--auth-setting` | `AUTH_SETTING` | `none`         | `none` or `basic`. |
+| `--auth-config` | `AUTH_CONFIG` | –              | Required when auth is `basic` (see below). |
 | `--tls-setting` | `TLS_SETTING` | `off`          | `off` or `pem`. |
 | `--tls-cert-pem-file` / `--tls-key-pem-file` | `TLS_CERT_PEM_FILE` / `TLS_KEY_PEM_FILE` | –              | Required when TLS is `pem`. |
 | `--persistence-type` | `PERSISTENCE_TYPE` | `local`        | `local` (or `aws` when built with that feature). |
 | `--persistence-local-storage-folder` | `PERSISTENCE_LOCAL_STORAGE_FOLDER` | `./sts/files/` | Where survey ZIPs are stored. |
 | `--persistence-local-db-folder` | `PERSISTENCE_LOCAL_DB_FOLDER` | `./sts/db/`    | Where the SQLite database lives. |
 | `--persistence-local-no-create` | `PERSISTENCE_LOCAL_NO_CREATE` | off            | If set, the folders must already exist (they are not auto-created). |
+| `--persistence-aws-bucket` | `PERSISTENCE_AWS_BUCKET` | -           | This stores the survey configuration bundles (must exist). |
+| `--persistence-aws-bucket-prefix` | `PERSISTENCE_AWS_BUCKET_PREFIX` | `/survey-tool/server/storage/`            | The prefix used inside the bucket. |
+| `--persistence-aws-survey-dynamo-table` | `PERSISTENCE_AWS_SURVEY_DYNAMO_TABLE` | -            | This stores the survey metadata (must exist). |
+| `--persistence-aws-result-dynamo-table` | `PERSISTENCE_AWS_RESULT_DYNAMO_TABLE` | -            | This stores the survey results (must exist). |
+| `--persistence-aws-result-highscore-dynamo-index` | `PERSISTENCE_AWS_RESULT_HIGHSCORE_DYNAMO_INDEX` | -            | This holds the highscore values from survey results (must exist). |
 
 ### Authentication & authorization
 
-`--auth-setting simple` enables role-based auth. Credentials are supplied with:
+`--auth-setting basic` enables role-based auth. Credentials are supplied with:
 
-> **Note:** the simple authentication implemented is NOT suitable for production use. 
+> **Note:** Take caution using basic authentication in production. 
 > Without TLS, it transmits user and password in plaintext!
 
 ```
@@ -81,7 +88,6 @@ Run `cargo run -p survey-tool-server -- --help` for the authoritative list. The 
 
 - Entries are separated by `;`, fields by `:`, and roles by `,`.
 - Valid roles are `Admin` and `User` (case-sensitive).
-- Over gRPC the client sends the chosen credentials as `user` / `pass` request metadata.
 
 Role requirements per operation:
 
@@ -91,10 +97,8 @@ Role requirements per operation:
 | `Admin` | create / delete a survey, set active flag, get an **inactive** survey, get / delete results |
 
 > **Good to know**
-> - Credentials travel in plaintext metadata, so combine `simple` auth with `pem` TLS for any
->   non-local deployment.
-> - A password containing `:` cannot be expressed in `--auth-config` (the `:` is the field
->   delimiter).
+> - Credentials travel in plaintext metadata, so combine `basic` auth with `pem` TLS for any non-local deployment.
+> - A password containing `:` cannot be expressed in `--auth-config` (the `:` is the field delimiter).
 > - Roles are not including *lower* roles. That means Admin role is not including User and reading a survey requires the `User` role even for admins. 
 > - Grant `Admin,User` to accounts that need both.
 
@@ -102,6 +106,17 @@ Role requirements per operation:
 
 - Each uploaded survey ZIP is stored as a file named by its UUID under the storage folder.
 - Survey metadata, results and answers live in `survey-tool-server.sqlite` under the db folder.
+- On upload the server opens the ZIP, reads `survey_config.yaml` from its root and indexes the
+  title, description, type, page/question counts and whether it contains conditional elements.
+- The whole ZIP is held in memory during upload/download and there is currently **no upload
+  size limit** — do not expose the server to untrusted uploads without a proxy that caps
+  request size.
+
+### AWS persistence details
+
+- Each uploaded survey ZIP is stored as a file named by a UUID in S3 (in the given prefix folder).
+- Survey metadata, results and answers live in DynamoDB. 
+- One table for the survey data and one for the results are used. Additionally, an index on results table is used for highscore.
 - On upload the server opens the ZIP, reads `survey_config.yaml` from its root and indexes the
   title, description, type, page/question counts and whether it contains conditional elements.
 - The whole ZIP is held in memory during upload/download and there is currently **no upload
@@ -119,7 +134,7 @@ let mut client = SurveyApiClient::new("http://0.0.0.0:1504").await.unwrap();
 // With auth over TLS (native root certificates)
 let mut client = SurveyApiClient::with_options(
     "https://my-server:1504",
-    GrpcAuthSetting::Simple { user: "alice".into(), pass: "secret".into() },
+    GrpcAuthSetting::Basic { user: "alice".into(), pass: "secret".into() },
 ).await.unwrap();
 
 let surveys = client.list_surveys(None, None).await.unwrap();
@@ -141,9 +156,7 @@ they need no external services.
 
 ## Caveats
 
-- **`rest` and `aws` are not implemented.** Building with `--features rest` or `--features
-  aws` will fail: the binary references server/persistence entry points that these modules
-  don't provide yet.
+- **`rest` is currently not implemented.**
 - Highscore queries assume quiz results (non-null `user`/`score`); running them against a
   plain survey won't provide meaningful values.
 - This is a learning project — see the disclaimer in the [root README](../README.md).

@@ -30,7 +30,7 @@ see the disclaimer below.
 | [`api/`](api) | Transport-agnostic API definitions: gRPC (`.proto`) and OpenAPI (`.yaml`). The single source of truth for all client/server implementations. See [api/README.md](api/README.md). |
 | [`rust/`](rust) | Rust workspace with the server binary and a reusable client library. Currently the reference implementation. See [rust/README.md](rust/README.md). |
 | `kotlin/` | Planned Ktor-based server and client (scaffolding only for now). |
-| `infrastructure/` | Infrastructure-as-code for AWS deployments (`aws-infra-only` and `container` variants). Work in progress. |
+| [`infrastructure/`](infrastructure) | Infrastructure-as-code for AWS deployments (`aws-infra-only` and `container` variants). See [infrastructure/aws/README.md](infrastructure/aws/README.md). |
 | `.github/workflows/` | CI pipelines (`ci-rust`, `ci-kotlin`) and the release workflow. |
 
 ## Getting started
