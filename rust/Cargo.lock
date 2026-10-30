@@ -3404,7 +3404,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "survey-tool-api-client"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "prost",
@@ -3432,7 +3432,7 @@ dependencies = [
 
 [[package]]
 name = "survey-tool-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aws-config",
  "aws-sdk-dynamodb",
@@ -3454,7 +3454,7 @@ dependencies = [
 
 [[package]]
 name = "survey-tool-test"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "prost-types",
  "rcgen",

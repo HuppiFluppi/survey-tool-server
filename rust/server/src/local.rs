@@ -8,18 +8,16 @@
 //! [`Mutex`] since `rusqlite` connections are not `Sync`.
 
 use crate::shared::persistence::models::{Answer, HighscoreEntry, QuestionAnswer, QuestionType, SurveyResult, SurveySummary, SurveyType};
-use crate::shared::persistence::{PersistenceError, SurveyPersistenceClient};
+use crate::shared::persistence::{PersistenceError, SurveyPersistenceClient, has_conditionals, read_survey_config_from_zip};
 use rusqlite::{Connection, Row, params};
 use std::collections::HashMap;
-use std::io;
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::fs;
 use tokio::fs::File;
 use uuid::Uuid;
-use zip::ZipArchive;
 
 /// Build a local persistence client.
 ///
@@ -126,16 +124,7 @@ impl SurveyPersistenceClient for LocalSurveyPersistenceClient {
         let survey_id = Uuid::new_v4().to_string();
 
         // extract survey information
-        let config = {
-            let cursor = io::Cursor::new(&survey);
-
-            let mut archive = ZipArchive::new(cursor).map_err(|e| PersistenceError::ZipFileError(e.to_string()))?;
-            let mut config_file = archive.by_name("survey_config.yaml").map_err(|e| PersistenceError::ZipFileError(e.to_string()))?;
-            let mut file_content = String::new();
-            config_file.read_to_string(&mut file_content).map_err(|e| PersistenceError::ZipFileError(e.to_string()))?;
-
-            survey_tool_cli::load_config_from_string(&file_content).map_err(|e| PersistenceError::SurveyConfigError(e.to_string()))?
-        };
+        let config = read_survey_config_from_zip(&survey).await?;
 
         // save file to storage
         let path = Path::new(&self.storage_path).join(&survey_id);
@@ -576,24 +565,11 @@ fn decode_answer(row: &Row) -> Result<QuestionAnswer, PersistenceError> {
     Ok(QuestionAnswer { question_id, question_title, question_type, is_answered, answer })
 }
 
-/// Report whether any page or content item in the config carries a conditional.
-fn has_conditionals(config: &survey_tool_cli::SurveyConfig) -> bool {
-    for page in &config.pages {
-        if page.conditional.is_some() {
-            return true;
-        }
-        if page.content.iter().any(|c| c.get_header().conditional.is_some()) {
-            return true;
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
     use std::io::Write;
-    use survey_tool_cli::{ConditionalSettings, SurveyConfig, SurveyPage, SurveyPageContent, SurveyPageContentHeader};
 
     // ----------------------------------------------------------------------
     // Test helpers
@@ -1004,44 +980,6 @@ mod tests {
         let storage = TempDir::new();
         let client = client_with_storage(&storage);
         assert!(matches!(client.get_survey("does-not-exist").await.unwrap_err(), PersistenceError::NotFound(_)));
-    }
-
-    // ----------------------------------------------------------------------
-    // has_conditionals: detection at page and content level
-    // ----------------------------------------------------------------------
-
-    fn info_content(conditional: Option<ConditionalSettings>) -> SurveyPageContent {
-        SurveyPageContent::Information {
-            header: SurveyPageContentHeader { title: "info".to_string(), required: false, conditional },
-            description: None,
-            image: None,
-        }
-    }
-
-    #[test]
-    fn has_conditionals_is_false_without_any_conditionals() {
-        let mut config = SurveyConfig::new("t".to_string(), "d".to_string(), None, None, None, None);
-        let mut page = SurveyPage::default();
-        page.add_content(info_content(None));
-        config.add_page(page);
-        assert!(!has_conditionals(&config));
-    }
-
-    #[test]
-    fn has_conditionals_detects_a_page_level_conditional() {
-        let mut config = SurveyConfig::new("t".to_string(), "d".to_string(), None, None, None, None);
-        let page = SurveyPage::new(None, None, None, Some(ConditionalSettings::new("k".to_string(), vec!["v".to_string()])));
-        config.add_page(page);
-        assert!(has_conditionals(&config));
-    }
-
-    #[test]
-    fn has_conditionals_detects_a_content_level_conditional() {
-        let mut config = SurveyConfig::new("t".to_string(), "d".to_string(), None, None, None, None);
-        let mut page = SurveyPage::default();
-        page.add_content(info_content(Some(ConditionalSettings::new("k".to_string(), vec!["v".to_string()]))));
-        config.add_page(page);
-        assert!(has_conditionals(&config));
     }
 
     // ----------------------------------------------------------------------

@@ -55,11 +55,11 @@ impl SurveyApiServer {
 
         let api_server = Arc::new(SurveyApiServer { persistence, auth_setting: auth });
         match tls {
-            TlsSetting::None => {},
+            TlsSetting::None => {}
             TlsSetting::Pem { cert, key } => {
                 let tls_config = tonic::transport::ServerTlsConfig::new().identity(tonic::transport::Identity::from_pem(cert, key));
                 tonic_server = tonic_server.tls_config(tls_config)?;
-            },
+            }
         };
 
         tonic_server
@@ -103,7 +103,7 @@ impl SurveyApiServer {
                     Some(roles) if roles.iter().any(|r| allowed_roles.contains(r)) => Ok(()),
                     _ => Err(Status::permission_denied("Method not allowed for user")),
                 }
-            },
+            }
         }
     }
 }
@@ -259,13 +259,15 @@ impl From<PersistenceError> for Status {
         match value {
             PersistenceError::Generic(s) => Status::internal(s),
             PersistenceError::NotFound(s) => Status::not_found(s),
-            //PersistenceError::NotAFile(s) => Status::internal(s),
             PersistenceError::NotADir(s) => Status::internal(s),
             PersistenceError::NotWriteable(s) => Status::internal(s),
             PersistenceError::DbError(s) => Status::internal(s),
+            PersistenceError::SchemaError(s) => Status::internal(s),
             PersistenceError::ZipFileError(s) => Status::internal(s),
             PersistenceError::StorageError(s) => Status::internal(s),
             PersistenceError::SurveyConfigError(s) => Status::internal(s),
+            PersistenceError::StorageAccessError(s) => Status::internal(s),
+            PersistenceError::ConfigError(s) => Status::internal(s),
         }
     }
 }

@@ -63,7 +63,7 @@ Check the respective language readme for details.
 - [x] (Rust) Provide Docker build
 - [ ] (Rust) Add Rest server
 - [ ] (Rust) Add Rest client
-- [ ] (Rust) Add AWS persistence option
+- [x] (Rust) Add AWS persistence option
 - [ ] (Rust) Improve logging
 - [ ] (Kotlin) Create Ktor server
 - [ ] (Kotlin) Create Ktor client

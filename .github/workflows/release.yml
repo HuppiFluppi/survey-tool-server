@@ -218,8 +218,9 @@ jobs:
           .github/workflows/release_notes.py
           
           echo "---" >> .github/workflows/release-notes.md
-          echo "###Container builds:###" >> .github/workflows/release-notes.md
+          echo "### Container builds: ###" >> .github/workflows/release-notes.md
           echo "- Rust server: ghcr.io/huppifluppi/survey-tool-server/server-rust:$GITHUB_REF_NAME" >> .github/workflows/release-notes.md
+          echo
       - name: Create single release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

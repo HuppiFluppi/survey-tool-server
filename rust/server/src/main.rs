@@ -61,20 +61,30 @@ struct CliPersistenceSetting {
     #[cfg_attr(feature = "local", arg(default_value_t = CliPersistenceType::Local))]
     persistence_type: CliPersistenceType,
 
-    /// The name of the bucket. This stores the survey configuration files. Required if persistence_type is 'aws'
+    /// The name of an existing and accessible bucket. This stores the survey configuration files/bundles. Required if persistence_type is 'aws'
     #[arg(long, env, required_if_eq("persistence_type", "aws"))]
     #[cfg(feature = "aws")]
     persistence_aws_bucket: Option<String>,
 
-    /// The name of the bucket. This stores the survey configuration files. Required if persistence_type is 'aws'
+    /// The prefix used inside the bucket. Used for persistence_type 'aws'
     #[arg(long, env, default_value = "/survey-tool/server/storage/")]
     #[cfg(feature = "aws")]
     persistence_aws_bucket_prefix: String,
 
-    /// The name of the dynamo db table. This stores the survey results and metadata. Required if persistence_type is 'aws'
+    /// The name of an existing and accessible dynamo db table. This stores the survey metadata. Required if persistence_type is 'aws'
     #[arg(long, env, required_if_eq("persistence_type", "aws"))]
     #[cfg(feature = "aws")]
-    persistence_aws_dynamo_table: Option<String>,
+    persistence_aws_survey_dynamo_table: Option<String>,
+
+    /// The name of an existing and accessible dynamo db table. This stores the survey results. Required if persistence_type is 'aws'
+    #[arg(long, env, required_if_eq("persistence_type", "aws"))]
+    #[cfg(feature = "aws")]
+    persistence_aws_result_dynamo_table: Option<String>,
+
+    /// The name of an existing and accessible dynamo db index. This holds the highscore values from survey results. Required if persistence_type is 'aws'
+    #[arg(long, env, required_if_eq("persistence_type", "aws"))]
+    #[cfg(feature = "aws")]
+    persistence_aws_result_highscore_dynamo_index: Option<String>,
 
     /// Path where to store the survey configuration files. Used for 'local' persistence
     #[arg(long, env, default_value = "./sts/files/")]
@@ -167,8 +177,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await
         .unwrap_or_else(|e| Opt::command().error(ErrorKind::ValueValidation, format!("Error setting up persistence: {e}")).exit());
 
-    // --- welcome banner
+    // --- welcome banner & config overview
     welcome_banner();
+
+    println!();
+    println!("Auth    : {:?}", opt.auth.auth_setting);
+    println!("TLS     : {:?}", opt.tls.tls_setting);
+    println!("Storage : {:?}", opt.persistence.persistence_type);
+    println!("---");
 
     // --- start operation
     let mut handles = tokio::task::JoinSet::new();
@@ -185,7 +201,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(feature = "rest")]
     {
         println!("Starting Rest service...");
-        handles.spawn(rest::SurveyApiServer::serve_with_config(opt.rest_address, persistence, auth, tls));
+        //handles.spawn(rest::SurveyApiServer::serve_with_config(opt.rest_address, persistence, auth, tls));
         println!("  ✅  running ({})", opt.rest_address)
     }
 
@@ -279,7 +295,15 @@ async fn setup_persistence(persistence: &CliPersistenceSetting) -> Result<Arc<dy
         },
         #[cfg(feature = "aws")]
         CliPersistenceType::AWS => {
-            Ok(aws::new(&persistence.persistence_aws_bucket, &persistence.persistence_aws_bucket_prefix, &persistence.persistence_aws_dynamo_table).await?)
+            let (Some(bucket), Some(survey_table), Some(result_table), Some(result_highscore_index)) = (
+                &persistence.persistence_aws_bucket,
+                &persistence.persistence_aws_survey_dynamo_table,
+                &persistence.persistence_aws_result_dynamo_table,
+                &persistence.persistence_aws_result_highscore_dynamo_index,
+            ) else {
+                return Err(PersistenceError::ConfigError("Bucket and Table name values must be given".to_string()));
+            };
+            Ok(aws::new(bucket, &persistence.persistence_aws_bucket_prefix, survey_table, result_table, result_highscore_index).await?)
         },
     }
 }

@@ -53,6 +53,9 @@ pub mod persistence {
     use models::*;
     use std::error::Error;
     use std::fmt::{Display, Formatter};
+    use std::io;
+    use std::io::Read;
+    use zip::ZipArchive;
 
     /// Storage backend contract implemented by each persistence variant (local, aws).
     ///
@@ -88,32 +91,61 @@ pub mod persistence {
         async fn get_highscore(&self, id: &str, limit: u32) -> Result<Vec<HighscoreEntry>, PersistenceError>;
     }
 
+    /// Opens a zip file, reads the survey_config.yaml and returns the SurveyConfig. All in memory
+    pub async fn read_survey_config_from_zip(survey: &Vec<u8>) -> Result<survey_tool_cli::SurveyConfig, PersistenceError> {
+        let cursor = io::Cursor::new(survey);
+
+        let mut archive = ZipArchive::new(cursor).map_err(|e| PersistenceError::ZipFileError(e.to_string()))?;
+        let mut config_file = archive.by_name("survey_config.yaml").map_err(|e| PersistenceError::ZipFileError(e.to_string()))?;
+        let mut file_content = String::with_capacity(config_file.size() as usize);
+        config_file.read_to_string(&mut file_content).map_err(|e| PersistenceError::ZipFileError(e.to_string()))?;
+
+        Ok(survey_tool_cli::load_config_from_string(&file_content).map_err(|e| PersistenceError::SurveyConfigError(e.to_string()))?)
+    }
+
+    /// Report whether any page or content item in the config carries a conditional.
+    pub(crate) fn has_conditionals(config: &survey_tool_cli::SurveyConfig) -> bool {
+        for page in &config.pages {
+            if page.conditional.is_some() {
+                return true;
+            }
+            if page.content.iter().any(|c| c.get_header().conditional.is_some()) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Backend-agnostic failure surfaced by [`SurveyPersistenceClient`] and mapped to a transport error.
     #[derive(Debug)]
     pub(crate) enum PersistenceError {
         Generic(String),
         NotFound(String),
-        //NotAFile(String),
         NotADir(String),
         NotWriteable(String),
         DbError(String),
+        SchemaError(String),
         ZipFileError(String),
         StorageError(String),
+        StorageAccessError(String),
         SurveyConfigError(String),
+        ConfigError(String),
     }
 
     impl Display for PersistenceError {
         fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
             match self {
                 PersistenceError::NotFound(p) => write!(f, "Element '{p}' not found"),
-                //PersistenceError::NotAFile(p) => write!(f, "Element '{p}' is not a file"),
                 PersistenceError::NotADir(p) => write!(f, "Element '{p}' is not a directory"),
                 PersistenceError::NotWriteable(p) => write!(f, "Element '{p}' is not writable"),
                 PersistenceError::Generic(e) => write!(f, "Error: {e}"),
                 PersistenceError::DbError(e) => write!(f, "DB Error: {e}"),
+                PersistenceError::SchemaError(e) => write!(f, "DB Schema Error: {e}"),
                 PersistenceError::ZipFileError(e) => write!(f, "Zip File Error: {e}"),
                 PersistenceError::StorageError(e) => write!(f, "Storage Error: {e}"),
+                PersistenceError::StorageAccessError(e) => write!(f, "Storage Access Error: {e}"),
                 PersistenceError::SurveyConfigError(e) => write!(f, "Error with survey config: {e}"),
+                PersistenceError::ConfigError(e) => write!(f, "Error with persistence config: {e}"),
             }
         }
     }
@@ -131,7 +163,7 @@ pub mod persistence {
         pub use survey_tool_cli::SurveyType;
 
         /// Server-computed aggregates for one survey (counts, submit times, score stats).
-        pub struct SurveySummary {
+        pub(crate) struct SurveySummary {
             pub id: String,
             pub title: String,
             pub description: String,
@@ -149,7 +181,7 @@ pub mod persistence {
         }
 
         /// One participant's completed run: timing, origin, optional user/score and per-question answers.
-        pub struct SurveyResult {
+        pub(crate) struct SurveyResult {
             pub origin: String,
             pub start_time: String, // format RFC 3339: {year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z
             pub end_time: String,   // format RFC 3339: {year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z
@@ -161,14 +193,14 @@ pub mod persistence {
         }
 
         /// A single ranked quiz entry (participant name, score, submit time).
-        pub struct HighscoreEntry {
+        pub(crate) struct HighscoreEntry {
             pub name: String,
             pub score: i32,
             pub time: String, // format RFC 3339: {year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z
         }
 
         /// One question within a result. `answer` is `None` when the question was skipped.
-        pub struct QuestionAnswer {
+        pub(crate) struct QuestionAnswer {
             pub question_id: String,
             pub question_title: String,
             pub question_type: QuestionType,
@@ -177,7 +209,7 @@ pub mod persistence {
         }
 
         /// Typed answer value; the active variant must match the question's [`QuestionType`].
-        pub enum Answer {
+        pub(crate) enum Answer {
             Data(String),
             Choice(Vec<String>),
             Text(String),
@@ -185,6 +217,46 @@ pub mod persistence {
             Likert(HashMap<String, String>),
             Datetime(String), // format RFC 3339: {year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z
             Slider(f32, Option<f32>),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use crate::shared::persistence::has_conditionals;
+        use survey_tool_cli::{ConditionalSettings, SurveyConfig, SurveyPage, SurveyPageContent, SurveyPageContentHeader};
+
+        fn info_content(conditional: Option<ConditionalSettings>) -> SurveyPageContent {
+            SurveyPageContent::Information {
+                header: SurveyPageContentHeader { title: "info".to_string(), required: false, conditional },
+                description: None,
+                image: None,
+            }
+        }
+
+        #[test]
+        fn has_conditionals_is_false_without_any_conditionals() {
+            let mut config = SurveyConfig::new("t".to_string(), "d".to_string(), None, None, None, None);
+            let mut page = SurveyPage::default();
+            page.add_content(info_content(None));
+            config.add_page(page);
+            assert!(!has_conditionals(&config));
+        }
+
+        #[test]
+        fn has_conditionals_detects_a_page_level_conditional() {
+            let mut config = SurveyConfig::new("t".to_string(), "d".to_string(), None, None, None, None);
+            let page = SurveyPage::new(None, None, None, Some(ConditionalSettings::new("k".to_string(), vec!["v".to_string()])));
+            config.add_page(page);
+            assert!(has_conditionals(&config));
+        }
+
+        #[test]
+        fn has_conditionals_detects_a_content_level_conditional() {
+            let mut config = SurveyConfig::new("t".to_string(), "d".to_string(), None, None, None, None);
+            let mut page = SurveyPage::default();
+            page.add_content(info_content(Some(ConditionalSettings::new("k".to_string(), vec!["v".to_string()]))));
+            config.add_page(page);
+            assert!(has_conditionals(&config));
         }
     }
 }
