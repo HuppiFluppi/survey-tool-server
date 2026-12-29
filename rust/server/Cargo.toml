@@ -21,12 +21,12 @@ prost-types = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
 clap = { version = "4.6", features = ["derive", "env", "cargo"] }
 strum = { version = "0.28", features = ["derive"] }
-aws-config = { version = "1.13", features = ["behavior-version-latest"], optional = true }
-aws-sdk-s3 = { version = "1.157", optional = true }
-aws-sdk-dynamodb = { version = "1.136", optional = true }
-rusqlite = { version = "0.41", features = ["bundled"], optional = true }
-uuid = { version = "1.29", features = ["v4"] }
-zip = "9.1"
+aws-config = { version = "1.15", features = ["behavior-version-latest"], optional = true }
+aws-sdk-s3 = { version = "1.167", optional = true }
+aws-sdk-dynamodb = { version = "1.145", optional = true }
+rusqlite = { version = "0.44", features = ["bundled"], optional = true }
+uuid = { version = "1.30", features = ["v4"] }
+zip = "9.10"
 base64 = { workspace = true }
 survey-tool-cli = { git = "https://github.com/HuppiFluppi/survey-tool-cli.git" }
 
