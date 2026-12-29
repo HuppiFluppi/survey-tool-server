@@ -100,7 +100,7 @@ pub mod persistence {
         let mut file_content = String::with_capacity(config_file.size() as usize);
         config_file.read_to_string(&mut file_content).map_err(|e| PersistenceError::ZipFileError(e.to_string()))?;
 
-        Ok(survey_tool_cli::load_config_from_string(&file_content).map_err(|e| PersistenceError::SurveyConfigError(e.to_string()))?)
+        survey_tool_cli::load_config_from_string(&file_content).map_err(|e| PersistenceError::SurveyConfigError(e.to_string()))
     }
 
     /// Report whether any page or content item in the config carries a conditional.
