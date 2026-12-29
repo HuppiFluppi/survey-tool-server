@@ -3402,6 +3402,7 @@ dependencies = [
  "prost-types",
  "rcgen",
  "rustls",
+ "serde_json",
  "survey-tool-api-client",
  "tokio",
 ]

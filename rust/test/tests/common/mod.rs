@@ -16,8 +16,8 @@
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Once;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Once, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use survey_tool_api_client::grpc::SurveyResult;
@@ -26,7 +26,7 @@ use survey_tool_api_client::grpc::SurveyResult;
 // Locating / building the server binary
 // ---------------------------------------------------------------------------
 
-static BUILD: Once = Once::new();
+static SERVER_BINARY: OnceLock<PathBuf> = OnceLock::new();
 static CRYPTO: Once = Once::new();
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -35,39 +35,29 @@ fn cargo() -> String {
     option_env!("CARGO").unwrap_or("cargo").to_string()
 }
 
-/// The profile output directory (`target/debug` or `target/release`) derived
-/// from the currently running test binary.
-fn profile_dir() -> PathBuf {
-    // current_exe: <target>/<profile>/deps/<test-binary>
-    let mut p = std::env::current_exe().expect("could not resolve current_exe");
-    p.pop(); // -> <target>/<profile>/deps
-    p.pop(); // -> <target>/<profile>
-    p
-}
-
-/// Ensure the `survey-tool-server` binary is built (once per test process).
-///
-/// Running `cargo test` from the workspace already builds it, but building it
-/// explicitly makes the tests robust when run in isolation (e.g. `cargo test
-/// -p survey-tool-test`).
-fn ensure_server_built() {
-    BUILD.call_once(|| {
-        let release = profile_dir().file_name().map(|n| n == "release").unwrap_or(false);
+/// Build once per test process and use Cargo's reported executable path.
+/// Test executables can live outside the profile's deps directory.
+fn server_binary() -> &'static Path {
+    SERVER_BINARY.get_or_init(|| {
         let mut cmd = Command::new(cargo());
-        cmd.args(["build", "-p", "survey-tool-server"]);
-        if release {
+        cmd.args(["build", "-p", "survey-tool-server", "--bin", "survey-tool-server", "--message-format=json-render-diagnostics"]);
+        if !cfg!(debug_assertions) {
             cmd.arg("--release");
         }
-        let status = cmd.status().expect("failed to run `cargo build -p survey-tool-server`");
-        assert!(status.success(), "building the survey-tool-server binary failed");
-    });
-}
+        let output = cmd.stderr(Stdio::inherit()).output().expect("failed to run cargo build");
+        assert!(output.status.success(), "building the survey-tool-server binary failed");
 
-/// Absolute path of the compiled server binary.
-fn server_binary() -> PathBuf {
-    let mut p = profile_dir();
-    p.push(if cfg!(windows) { "survey-tool-server.exe" } else { "survey-tool-server" });
-    p
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| {
+                let msg = serde_json::from_str::<serde_json::Value>(line).ok()?;
+                if msg["reason"] == "compiler-artifact" && msg["target"]["name"] == "survey-tool-server" {
+                    return msg["executable"].as_str().map(PathBuf::from);
+                }
+                None
+            })
+            .expect("Cargo did not report the survey-tool-server executable")
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -193,13 +183,12 @@ impl TestServer {
     }
 
     fn spawn(builder: Builder) -> TestServer {
-        ensure_server_built();
-
+        let binary = server_binary();
         let port = free_port();
         let storage = TempDir::new();
         let db = TempDir::new();
 
-        let mut cmd = Command::new(server_binary());
+        let mut cmd = Command::new(binary);
         cmd.arg("--grpc-address")
             .arg(format!("127.0.0.1:{port}"))
             .arg("--persistence-local-storage-folder")
@@ -233,11 +222,10 @@ impl TestServer {
             cert_pem = Some(cert);
         }
 
-        let mut child = cmd.spawn().expect("failed to spawn survey-tool-server binary");
-
-        wait_ready(&mut child, port);
-
-        TestServer { child, port, cert_pem, _storage: storage, _db: db, _tls_files: tls_files }
+        let child = cmd.spawn().expect("failed to spawn survey-tool-server binary");
+        let mut server = TestServer { child, port, cert_pem, _storage: storage, _db: db, _tls_files: tls_files };
+        wait_ready(&mut server.child, port);
+        server
     }
 }
 
