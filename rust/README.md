@@ -45,7 +45,7 @@ The client crate exposes `grpc` (default) and a placeholder `rest` feature.
 ### Container build (server)
 
 The server can be run as a container. Either build it yourself or use the published container from GitHub registry.
-As the container build needs the api, the containerfile for building is at root level to include all necessary files.
+As the container build needs the api, the [containerfile](../Containerfile_Rust) for building is at root level to include all necessary files.
 
 ```bash
 # from root directory
@@ -77,10 +77,10 @@ Run `cargo run -p survey-tool-server -- --help` for the authoritative list. The 
 
 ### Authentication & authorization
 
-`--auth-setting basic` enables role-based auth. Credentials are supplied with:
+> **Note:** Take caution using basic authentication in production.
+> Without TLS, it transmits user and password unencrypted!
 
-> **Note:** Take caution using basic authentication in production. 
-> Without TLS, it transmits user and password in plaintext!
+`--auth-setting basic` enables role-based auth. Credentials are supplied with:
 
 ```
 --auth-config 'user1:pass1:role1,role2;user2:pass2:role1,role2'
@@ -97,14 +97,14 @@ Role requirements per operation:
 | `Admin` | create / delete a survey, set active flag, get an **inactive** survey, get / delete results |
 
 > **Good to know**
-> - Credentials travel in plaintext metadata, so combine `basic` auth with `pem` TLS for any non-local deployment.
+> - Credentials travel in unencrypted metadata, so combine `basic` auth with `pem` TLS for any non-local deployment.
 > - A password containing `:` cannot be expressed in `--auth-config` (the `:` is the field delimiter).
 > - Roles are not including *lower* roles. That means Admin role is not including User and reading a survey requires the `User` role even for admins. 
 > - Grant `Admin,User` to accounts that need both.
 
 ### Local persistence details
 
-- Each uploaded survey ZIP is stored as a file named by its UUID under the storage folder.
+- Each uploaded survey ZIP is stored as a file named by a UUID under the storage folder.
 - Survey metadata, results and answers live in `survey-tool-server.sqlite` under the db folder.
 - On upload the server opens the ZIP, reads `survey_config.yaml` from its root and indexes the
   title, description, type, page/question counts and whether it contains conditional elements.

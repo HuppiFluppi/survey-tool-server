@@ -83,5 +83,17 @@ Contributions are welcome! Please:
 This software is provided "as is", without warranty of any kind. The author is certain, parts of this software could be done better.
 The todos are plenty and bugs are likely hiding. Use at your own risk and have fun. This is a learning and experiment project.
 
+### AI Usage
+
+This project is mostly written by human. AI is supporting. Following table shows AI involvement:
+
+| Area | Involvement |
+| --- | --- |
+| Code (production) | None |
+| Code (tests) | Partly |
+| Debugging | Yes |
+| Documentation | Partly |
+| Review | Yes |
+
 ## License
 This project is provided under MIT license. See [license file](LICENSE)
