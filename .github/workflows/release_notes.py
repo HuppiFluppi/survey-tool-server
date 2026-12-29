@@ -1,17 +1,43 @@
 #!/usr/bin/python3
 
 from io import TextIOWrapper
+from dataclasses import dataclass
 
 INPUT_FILE_NAME = ".github/workflows/release-notes.md"
 OUTPUT_FILE_NAME = ".github/workflows/release-notes.md"
 CATEGORIES = ["feat", "fix", "chore", "ci", "docs"]
 CATEGORY_MAPPING = {"feat": "Features", "fix": "Fixes", "docs": "Documentation"}
-NON_CAT_NAME = "Additional"
+NO_CAT_NAME = "Additional"
 HASH_LINK_BASE = "https://github.com/HuppiFluppi/survey-tool-server/commit/"
 
 
+@dataclass
+class Change:
+    """Change consisting of category, component, message and hash"""
+    category: str | None
+    component: str | None
+    message: str
+    hash: str
+    breaking: bool = False
+
+    @property
+    def breaking_prefix(self) -> str:
+        return "**BREAKING:** " if self.breaking else ""
+
+    @property
+    def change_line_with_cat(self) -> str:
+        comp = f"[{self.component}]" if self.component else ""
+        prefix = f"{self.breaking_prefix}{self.category}{comp}: " if self.category else ""
+        return f"- {prefix}{self.message} ([{self.hash}]({HASH_LINK_BASE}{self.hash})) \n"
+
+    @property
+    def change_line_without_cat(self) -> str:
+        comp = f"[{self.component}] " if self.component else ""
+        return f"- {self.breaking_prefix}{comp}{self.message} ([{self.hash}]({HASH_LINK_BASE}{self.hash})) \n"
+
+
 # takes a filename/path and returns a list of tuples with category, component, message, hash
-def read_release_notes(file: str) -> list[tuple[str | None, str | None, str, str]]:
+def read_git_log(file: str) -> list[Change]:
     out = []
     with open(file, "r") as f:
         for l in f:
@@ -25,75 +51,79 @@ def read_release_notes(file: str) -> list[tuple[str | None, str | None, str, str
                 msg = cat
                 action = None
                 component = None
+                breaking = False
             else:
+                breaking = cat.endswith("!")
+                cat = cat.removesuffix("!")
                 (action, _, component) = cat.partition("(")
-                if not component:
-                    component = None
-                else:
-                    component = component.rstrip(")")
-            out.append((action, component, msg, hash))
+                component = component.removesuffix(")") or None
+
+            out.append(Change(action, component, msg, hash, breaking))
     return out
 
 
-# takes a list of notes (format from read_release_notes) and returns a dict with category as key and list of tuple as value
-# sorts by component
-def group_release_notes(notes: list[tuple[str | None, str | None, str, str]]) -> dict[str, list[tuple[str | None, str, str]]]:
+# takes a list of notes (format from read_release_notes) and returns a dict with category as key and list of tuple (component, message, hash) as value
+def group_release_notes(changes: list[Change]) -> dict[str, list[Change]]:
     out = {}
-    for n in notes:
-        if not n[0] or n[0].lower() not in CATEGORIES:  # no category
-            c = NON_CAT_NAME
+    for c in changes:
+        if not c.category or c.category.lower() not in CATEGORIES:  # no category
+            cat = NO_CAT_NAME
         else:
-            c = n[0]
+            cat = c.category.lower()
 
-        if c not in out:
-            out[c] = []
+        if cat not in out:
+            out[cat] = []
 
-        out[c].append((n[1], n[2], n[3]))
+        out[cat].append(c)
 
+    # sorts each cat by component
     for v in out.values():
-        v.sort(key=lambda t: t[0] if t[0] else "")
+        v.sort(key=lambda t: t.component if t.component else "")
 
     return out
 
 
 # takes grouped notes and writes them to a file in markdown format
-def write_release_notes(file: str, grouped_notes: dict[str, list[tuple[str | None, str, str]]]):
+def write_release_notes(file: str, breaking: bool, grouped_notes: dict[str, list[Change]]):
     with open(file, "w") as f:
-        # make sure features comes first
-        if features := grouped_notes.pop("feat", None):
-            _list_notes(f, "feat", features)
 
-        # make sure fixes comes next
-        if fixes := grouped_notes.pop("fix", None):
-            _list_notes(f, "fix", fixes)
+        if breaking:
+            f.write(f"## This release contains breaking changes! ## \n")
 
-        # remove general to put it last
-        general = grouped_notes.pop(NON_CAT_NAME, None)
+        for cat in CATEGORIES:
+            if cat in grouped_notes:
+                _list_notes_for_main_category(f, cat, grouped_notes[cat])
 
-        # everything else
-        for k, v in grouped_notes.items():
-            _list_notes(f, k, v)
-
-        # lastly, the general category
-        if general:
-            _list_notes(f, NON_CAT_NAME, general)
+        # lastly, the ones not in CATEGORIES
+        if NO_CAT_NAME in grouped_notes:
+            _list_notes_for_additional_category(f, NO_CAT_NAME, grouped_notes[NO_CAT_NAME])
 
 
-def _list_notes(file: TextIOWrapper, cat: str, items: list[tuple[str | None, str, str]]):
+def _list_notes_for_main_category(file: TextIOWrapper, cat: str, items: list[Change]):
     c = CATEGORY_MAPPING.get(cat, cat.capitalize())
     file.write(f"### {c} ### \n")
     for i in items:
-        if i[0]:
-            file.write(f"- [{i[0]}] {i[1]} ([{i[2]}]({HASH_LINK_BASE}{i[2]})) \n")
-        else:
-            file.write(f"- {i[1]} ([{i[2]}]({HASH_LINK_BASE}{i[2]})) \n")
+        file.write(i.change_line_without_cat)
+
+    file.write("\n")
+
+
+def _list_notes_for_additional_category(file: TextIOWrapper, cat: str, items: list[Change]):
+    c = CATEGORY_MAPPING.get(cat, cat.capitalize())
+    items.sort(key=lambda t: t.category if t.category else "")
+
+    file.write(f"### {c} ### \n")
+    for i in items:
+        file.write(i.change_line_with_cat)
+
     file.write("\n")
 
 
 if __name__ == "__main__":
-    notes = read_release_notes(INPUT_FILE_NAME)
-    print(f"Read {len(notes)} release lines")
-    grouped = group_release_notes(notes)
+    changes = read_git_log(INPUT_FILE_NAME)
+    breaking = sum(1 for c in changes if c.breaking)
+    print(f"Read {len(changes)} release lines. {breaking} breaking")
+    grouped = group_release_notes(changes)
     print(f"Grouped into {len(grouped)} categories")
-    write_release_notes(OUTPUT_FILE_NAME, grouped)
+    write_release_notes(OUTPUT_FILE_NAME, breaking > 0, grouped)
     print("Written release notes \n ✅ Done")
